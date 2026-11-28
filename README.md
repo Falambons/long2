@@ -1,40 +1,85 @@
-# long2
+# NFSU2 Revived - Diagnostik Log1
 
-## Pembaruan Analisis `log3` (29 Nov 2026)
+## Kesimpulan
 
-Tes peluncuran terbaru menunjukkan aplikasi berhasil masuk ke `GameActivity` dan proses masih berjalan (PID `8709`) setelah sekitar 8 detik. Log tidak menampilkan `FATAL EXCEPTION` atau error `nativeRoamStick`; server `/players` berhasil merespons dan Adhoc Roam terus menerima pembaruan peer. Jadi, crash Roam yang tercatat sebelumnya **tidak terulang dalam tes singkat ini**, tetapi belum cukup untuk menyatakan masalahnya sudah sepenuhnya teratasi.
+Log live `log1` menunjukkan aplikasi dapat berjalan, merender lebih dari 54.000 frame, memanggil server `/players`, dan menjalankan Adhoc Roam. Sebagian besar sesi tidak menunjukkan `FATAL EXCEPTION` atau crash native. Yang masih wajib diperbaiki adalah paket/library native yang tidak sinkron dan kegagalan penyiapan folder eksternal yang berulang.
 
-### Bug yang masih terlihat
+## Prioritas wajib diperbaiki
 
-1. **JNI `DiagnosticOverlay` tidak tersedia.** `nativeFormatOverlayText()` berulang kali mengeluarkan pesan “No implementation found”. Kemungkinan diagnostik overlay tidak dapat dirender atau diperbarui. Karena error berulang tanpa menghentikan proses, ini tampaknya tidak fatal pada sesi tersebut.
-2. **JNI posisi speedometer tidak tersedia.** `nativeSpeedometerPosition(int)` gagal dan log menyatakan `libnfsu2_android.so` perlu versi lebih baru. Posisi speedometer kemungkinan tidak bisa diatur melalui fitur ini.
-3. **Akses folder data eksternal masih gagal.** Peringatan `Failed to ensure .../Android/data/.../files` dengan kode `-5` muncul berulang kali. Perlu dipastikan apakah penyimpanan yang dipilih memang bisa ditulisi dan apakah kegagalan ini memengaruhi penyimpanan data game.
+### P0 - Sinkronkan API Java dengan library native
 
-### Status temuan dari log sebelumnya
+- **Paket JNI tidak lengkap atau versi berbeda.** `libnfsu2_android.so` berhasil dimuat, tetapi fungsi berikut dilaporkan `No implementation found`:
+  - `nativeSyncSettings`
+  - `nativeRegion`
+  - `nativeSpeedometerPosition`
+  - `nativeShouldUseLocalBridge`
+  - `nativeFormatMac`
+  - `nativeFormatOverlayText` pada log diagnostik sebelumnya
+- **Tindakan wajib:** pastikan semua deklarasi JNI memiliki implementasi ekspor yang cocok pada ABI `arm64-v8a`, lalu satukan versi Java/loader/native dalam satu build. Jangan memuat library lama atau library opsional yang mengandung subset simbol berbeda.
+- **Verifikasi:** catat `No implementation found` dan `dlopen failed` harus hilang setelah peluncuran, lalu uji pengaturan, speedometer, region, overlay, dan Adhoc Roam.
 
-- **Crash kontrol kanan/Adhoc Roam:** tidak terlihat terulang pada potongan log terbaru; proses tetap hidup dan layanan online merespons. Uji interaksi kontrol kanan secara langsung masih diperlukan.
-- **Ketidakcocokan JNI/library native:** masih terindikasi, setidaknya untuk `DiagnosticOverlay` dan speedometer.
-- **`SPEED2.EXE` mismatch:** `log3` tidak memberi konfirmasi baru tentang pemeriksaan ini, jadi statusnya belum diketahui.
-- **Library pendukung opsional:** `log3` yang tersedia tidak cukup untuk menyimpulkan apakah seluruh library pendukung sudah tersedia.
+### P0 - Pastikan library Roam tersedia dan konsisten
 
-**Kesimpulan terbaru:** aplikasi kini berhasil melewati peluncuran awal pada satu tes, tetapi ada JNI yang belum sinkron dan akses folder data yang perlu diperiksa. Verifikasi berikutnya: uji kontrol kanan/Adhoc Roam selama sesi lebih lama, cek fitur overlay dan speedometer, lalu pastikan jalur data game dapat ditulis.
+- `libnfsu2_roam.so` berhasil dimuat pada sesi ini dan Adhoc Roam dapat memakai mode WebSocket Virtual Switch (WSS).
+- Sebaliknya, `libroam_rs.so` berulang kali gagal dimuat. Fungsi native Roam juga sebagian tidak tersedia meski WebSocket bridge masih berjalan.
+- **Tindakan wajib:** tentukan satu jalur Roam resmi. Jika `libroam_rs.so` diperlukan, sertakan untuk `arm64-v8a`; jika tidak, hapus panggilan loader dan deklarasi native yang tidak didukung agar aplikasi tidak memberi status palsu.
+- **Verifikasi:** ulangi fungsi konfigurasi room, mode ghost, identitas MAC, dan control right-stick tanpa `UnsatisfiedLinkError` atau error “No implementation found”.
 
-## Ringkasan Bug
+### P1 - Perbaiki penciptaan/akses folder eksternal
 
-Bagian ini merangkum temuan dari log awal `long2.text` (28 Nov 2026). Status terbaru setelah tes `log3` dicatat di bagian atas.
+- Peringatan berikut muncul sangat sering:
+  - `/storage/<volume>/Android/obb/io.mininxd.nfsu2`
+  - `/storage/<volume>/Android/data/io.mininxd.nfsu2/files`
+- Kode Android adalah `ServiceSpecificException` dengan kode `-5`.
+- **Tindakan wajib:** jangan menganggap folder Android/data atau OBB selalu tersedia. Implementasikan fallback ke direktori aplikasi yang dapat ditulisi, terutama `/data/user/0/io.mininxd.nfsu2`, lalu tangani kegagalan pembuatan folder secara sekali dan tampilkan status yang jelas.
+- **Verifikasi:** uji penyimpanan internal, kartu SD/volume sekunder bila tersedia, penolakan izin, pencabutan media, dan ulang peluncuran.
 
-### Temuan pada log awal
+### P1 - Audit library native pendukung
 
-1. **Crash pada kontrol kanan atau Adhoc Roam.** Log awal mencatat `UnsatisfiedLinkError` saat memanggil `RoamNativeBridge.nativeRoamStick()`. Library `libnfsu2_roam.so` dan `libroam_rs.so` tidak ditemukan. Crash ini belum terulang dalam tes singkat pada `log3`.
-2. **Ketidakcocokan kode Java dan library native.** `libnfsu2_android.so` berhasil dimuat, tetapi implementasi beberapa fungsi JNI seperti `nativeSyncSettings`, `nativeRegion`, dan `nativeSpeedometerPosition` tidak tersedia. Log `log3` juga mengonfirmasi JNI speedometer yang belum tersedia, serta menemukan masalah JNI pada `DiagnosticOverlay`.
-3. **Pemeriksaan `SPEED2.EXE` gagal.** Ukuran atau header file tidak sesuai dengan yang diharapkan pada log awal. `log3` tidak memberi konfirmasi baru, sehingga status masalah ini belum diketahui.
+- `libgame_core.so`, `libgraphics_cache.so`, `libperf_cores.so`, dan `libroam_rs.so` tidak ditemukan pada beberapa tahap startup.
+- Ada fallback Java atau companion library, misalnya `libnfsu2_roam.so` dipakai untuk affinity/performance, tetapi ketergantungan tidak konsisten.
+- **Tindakan wajib:** keluarkan daftar semua native library yang benar-benar dibutuhkan dan library opsional. Sumberkan setiap `.so` ke satu paket ABI, hapus paket stub, atau tambahkan fallback yang eksplisit untuk fitur yang tidak tersedia.
+- **Verifikasi:** lakukan pemeriksaan startup dan nyatakan library mana yang dimuat, fallback mana yang dipakai, serta mana yang wajib untuk fitur tertentu.
 
-### Indikasi tambahan pada log awal
+### P1 - Hilangkan penggunaan hidden API refresh rate
 
-- Aplikasi berulang kali gagal menyiapkan folder `Android/obb` dan `Android/data` pada penyimpanan eksternal. Perlu dipastikan lokasi data game dapat diakses; kaitannya dengan crash belum terkonfirmasi.
-- `libperf_cores.so` dan `libgraphics_cache.so` tidak ditemukan. Log menunjukkan fallback untuk beberapa fungsi, sehingga ini bukan prioritas utama berdasarkan bukti saat ini.
-- Catatan crash juga menunjukkan proses game keluar beberapa kali, tetapi status yang tercatat tidak cukup untuk menentukan penyebab lain secara mandiri.
+- Log memperlihatkan refleksi field `WindowManager$LayoutParams.preferredMinDisplayRefreshRate` ditolak pada `TargetSdkVersion=35`.
+- **Tindakan wajib:** ganti dengan API publik atau parameter platform yang didukung; jangan bergantung pada hidden API yang dipaksa lewat mode test.
+- **Verifikasi:** uji Android 14/API 34 dan build target SDK 35 tanpa hiddenapi warning.
 
-### Kesimpulan pada log awal
+### P2 - Pastikan lifecycle activity stabil
 
-Temuan saat itu mengarah pada kemungkinan ketidakcocokan atau kekurangan library native untuk ABI `arm64-v8a`. Kesimpulan ini berasal dari log diagnostik dan belum diverifikasi melalui pemeriksaan kode sumber atau isi APK.
+- Sesi menutup `GameActivity`, kembali ke `LauncherActivity`, kemudian memulai proses `:game` baru.
+- Ini bukan bukti crash native dan transaksi tampaknya berasal dari aksi close/restart. Namun, lifecycle perlu diperiksa agar semua bridge dan socket benar-benar berhenti.
+- **Tindakan wajib:** pastikan `onPause`, `onDestroy`, stop Adhoc Roam, LocalOnlineBridge, dan thread network selesai sebelum process/activity baru dibuat.
+- **Verifikasi:** uji close, relaunch, rotate/background, serta beralih aplikasi berulang kali; pastikan tidak ada proses lama atau port bridge yang tersisa.
+
+### P2 - Bersihkan atau dokumentasikan error SELinux/vendor yang tidak fatal
+
+- Ada penolakan `execstack` dan pembacaan `vendor_displayfeature_prop`; event ini belum terbukti menyebabkan crash.
+- **Tindakan wajib:** hapus kebutuhan executable stack. Untuk vendor property, gunakan fallback jika akses ditolak dan jangan jadikan gagal startup.
+- **Verifikasi:** ulangi logcat setelah startup dan bedakan warning sistem dari error aplikasi.
+
+## Yang tidak terbukti sebagai bug P0
+
+- Tidak ada `FATAL EXCEPTION` atau `UnsatisfiedLinkError: nativeRoamStick` yang terlihat pada cuplikan `log1`.
+- Perhitungan “Presented frames” terus bertambah, sehingga sesi tampak merender dan berjalan meskipun ada warning/error JNI.
+- Server `/players` dan polling peer Adhoc berhasil merespons pada sesi live.
+- Peringatan MIUI, swap OpenGL, dan ForceDark bukan bukti langsung penyebab crash.
+
+## Urutan implementasi yang disarankan
+
+1. Sinkronkan seluruh simbol JNI dengan `libnfsu2_android.so` dan `libnfsu2_roam.so` untuk ABI `arm64-v8a`.
+2. Hilangkan `dlopen` library yang tidak dibundel atau sertakan semua library pendukung yang memang diperlukan.
+3. Ganti pemrosesan folder eksternal dengan fallback yang aman dan validasi penulisan data.
+4. Ganti penggunaan hidden refresh-rate API dengan API publik.
+5. Tambahkan cleanup lifecycle yang deterministik untuk Roam, network bridge, dan native resources.
+6. Jalankan tes ulang dan pastikan tidak ada `FATAL EXCEPTION`, `No implementation found`, atau kegagalan `dlopen` pada jalur startup utama.
+
+## Kriteria selesai
+
+- APK hanya memuat satu set native library yang lengkap dan sinkron.
+- Fungsi JNI kritis memiliki implementasi atau tidak dipanggil sama sekali.
+- Peluncuran, restart, close/relaunch, background, dan penggunaan Adhoc Roam tetap stabil.
+- Penyimpanan game dapat ditulis dengan internal storage atau memilih volume yang benar.
+- Tidak ada crash, dangling process, atau port bridge yang tersisa.
